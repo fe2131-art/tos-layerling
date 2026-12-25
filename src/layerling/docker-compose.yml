@@ -1,0 +1,111 @@
+# ============================================================
+# Layerling 1.211.0 for TOS 7 (#1075)
+# - Upstream: https://github.com/henmedia/layerling
+#   (AGPL-3.0-only, see upstream-LICENSE.txt; gh API agrees,
+#   LICENSE text itself settles it; image label
+#   org.opencontainers.image.licenses is AGPL-3.0-only).
+#   Image definition is the upstream repo itself (Dockerfile
+#   in docker/, upstream compose in docker/compose.yml).
+# - Image: henmedia/layerling:1.211.0 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-24: amd64
+#   235,861,497 B
+#   sha256:82ebaf585e1465c232104b91203d79df4fc6dbd9d730e2be6204754fab20832f,
+#   arm64 235,751,698 B
+#   sha256:3cfd3e91adcf578152090be2be5deab717d9e8e8cdc376ef9d374afae490caa9;
+#   manifest index sha256:adbe8cf1996218d18bf2bef9585f6d5300a0a2edf5a66968e18478420bf4bcaf.
+#   The version tag 1.211.0 is pinned; latest is prohibited.
+#   The image is the author's own build: the upstream
+#   .github/workflows/docker.yml builds linux/amd64,linux/arm64
+#   on release publish (native runners) and pushes
+#   ghcr.io/henmedia/layerling:tag, then copies the same
+#   multi-arch image to Docker Hub. Hub tag_last_pushed
+#   2026-12-22T10:00:27Z follows the v1.211.0 release
+#   (2026-12-22T09:51:44Z).
+# - License: AGPL-3.0-only (LICENSE, 34,523 B,
+#   sha256 0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0).
+# - Single container, one published port: browser 3D CAD
+#   (Next.js 15 standalone server) on 3000 inside, 19690 on
+#   the NAS (the x-app-meta web port). Plain HTTP, no TLS.
+#   Designs are saved to the server shared folder
+#   (/shared-projects, .lyl files) and thumbnails live in
+#   /app/.codex/project-thumbnails. The app never uses /data.
+#   No external DB or service.
+# - Non-root: the image already runs as USER nextjs (uid 999;
+#   config blob User is nextjs), so there is no V1 root risk
+#   at all. This package still sets user "1000:1000" (the TOS
+#   standard; the upstream compose documents user 1000:1000
+#   as an official option). The stock CMD (node
+#   apps/web/server.js) runs unchanged: the entrypoint script
+#   only rewrites "npm start" and execs, with no chown,
+#   mkdir or other root operation (Dockerfile,原文確認).
+#   No wrapper is used. The D18 residual risk is graceful:
+#   if the TOS installer leaves appdata root-owned, thumbnail
+#   writes fail with EACCES (start-page cards stay on "No
+#   preview yet") and the shared-projects API answers 500,
+#   but the Web UI still comes up (see
+#   research/terramaster-apps-1075.md section 4).
+# - Auth (S4): there is NO login at all. Anyone who can reach
+#   the app can read, write and delete shared designs and
+#   post thumbnails. LAN-only use; do not expose it beyond
+#   your LAN. Disclosed in all 26 langs.
+# - MCP AI bridge (C8): OFF by default. The production image
+#   answers 404 on the bridge unless LAYERLING_MCP_REMOTE=true
+#   AND a token of 16 characters or more is set. This package
+#   sets neither, so the bridge stays closed.
+# - Telemetry (C8): Next.js telemetry is disabled with
+#   NEXT_TELEMETRY_DISABLED=1. The server itself makes no
+#   external calls (5 API routes read, no fetch). The BROWSER
+#   fetches release news from raw.githubusercontent.com and an
+#   update check from api.github.com when the start page
+#   loads; both are plain GETs with no personal data, and
+#   they cannot be switched off at runtime (build-time
+#   NEXT_PUBLIC_ variables only, baked into the upstream
+#   image). Disclosed in all 26 langs.
+# - /tmp is intentionally NOT bind-mounted: the image's own
+#   /tmp stays as it is.
+# - Healthcheck: the image ships no HEALTHCHECK and there is
+#   no /api/health endpoint. The compose healthcheck probes
+#   GET / with Node's fetch (200 HTML start page, 30s/5s/30s).
+#   No exemption is needed: Node itself is the probe tool.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: henmedia/layerling:1.211.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      - TZ=UTC
+      - NEXT_TELEMETRY_DISABLED=1
+      - LAYERLING_SHARED_PROJECTS_DIR=/shared-projects
+      - LAYERLING_NEW_DESIGNS_ON_SERVER=always
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/thumbnails:/app/.codex/project-thumbnails
+      - /Volume1/DockerAppData/__APP_ID__/projects:/shared-projects
+    ports:
+      - "19690:3000"
+    # No entrypoint override: the stock CMD
+    # ["node", "apps/web/server.js"] runs unchanged. The
+    # entrypoint only rewrites "npm start" and execs; it does
+    # no chown, mkdir or key generation. The D18 residual
+    # risk is documented in
+    # research/terramaster-apps-1075.md section 4 (thumbnail
+    # writes fail gracefully, shared-projects API 500s, but
+    # the Web UI still comes up when appdata is not writable).
+    # Healthcheck: Node fetch probing GET / over loopback
+    # (30s/5s/30s). GET / needs no token and returns the 200
+    # start page. No exemption is needed: Node itself is the
+    # probe tool.
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 19690
+    protocol: http
